@@ -146,9 +146,9 @@ The rules this Action adds, for the steps only it does:
 - **The report** shows the ID-JAG's header and its claims' names. Of their values, it shows only those that name the
   setup (`iss`, `aud`, `client_id`, `resource`, `scope`, `jti`, `iat`, `exp`, `nbf`, `tenant`), never `sub`, `email`,
   an actor's `act.sub` or other values about the user, and takes them out of the rules' messages too (`src/run.ts`).
-  Values from your IdP are escaped, so they can't become links, images or HTML in the summary (`src/report.ts`). From
-  a refused exchange, also one refused with HTTP 200, it shows the `error` code, not the `error_description`, which
-  can name the user (`src/exchange.ts`).
+  Values from your IdP are escaped, so they can't become links, images or HTML in the summary (`src/report.ts`), and
+  workflow commands are off while the log quotes them (`src/main.ts`). From a refused exchange, also one refused with
+  HTTP 200, it shows the `error` code, not the `error_description`, which can name the user (`src/exchange.ts`).
 
 The tests (`test/action.test.ts`) hold each of these: a redirect not followed, the size cap and the timeout, metadata
 naming another issuer left unused, the masks, the escaping, and the user's values absent from the log, the summary

@@ -37,7 +37,13 @@ export async function main(env: Env, fetchImpl: typeof fetch, write: (line: stri
   }
   if (result.minted) mask(result.minted, write);
 
-  for (const line of logLines(result)) write(line);
+  // The lines quote values from the IdP, and the runner reads both "::command::" and "##[command]" in the log, so
+  // workflow commands are off until the random token turns them on again (GitHub's stop-commands).
+  const lines = logLines(result);
+  const resume = randomUUID();
+  write(`::stop-commands::${resume}`);
+  for (const line of lines) write(line);
+  write(`::${resume}::`);
   const report = markdown(result);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, report);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, outputLine("passed", String(result.passed)) + outputLine("failed", JSON.stringify(result.failed)) + outputLine("report", report));
