@@ -15,8 +15,9 @@ const WORD = { pass: "pass", fail: "FAIL", warn: "warn", info: "info", skip: "sk
 const text = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");
 
 /**
- * The header as JSON. On a line that also has a "[", each "#" is written as its JSON escape, the same value, so a later
- * step that prints the report can't print "##[command]", which the runner reads as a workflow command.
+ * The header as JSON. On a line that also has a "[", each "#" is written as its JSON escape, the same value, so the
+ * report printed as it is (cat, printf '%s') holds no "##[command]", which the runner reads as a workflow command.
+ * Printed with its escapes read (echo -e, printf "$REPORT") it can: the README says how to print it.
  */
 const headerJson = (header: unknown) => JSON.stringify(header, null, 2).split("\n").map((l) => (l.includes("[") ? l.replace(/#/g, "\\u0023") : l)).join("\n");
 

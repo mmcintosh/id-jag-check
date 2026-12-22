@@ -91,6 +91,9 @@ The same goes for a `subject-token` from a step output.
 | `failed` | The ids of the rules that stopped the step, as a JSON array. |
 | `report` | The report in Markdown, as written to the job summary. |
 
+To print `report` in a later step, pass it in an environment variable and use `printf '%s\n' "$REPORT"`. `echo -e` would
+turn escapes in your IdP's values into characters the runner can read as workflow commands.
+
 ## What it checks
 
 1. **Your metadata and keys,** found from `issuer` at RFC 8414's location, or OpenID Connect Discovery's as the
