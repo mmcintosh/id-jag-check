@@ -91,8 +91,9 @@ The same goes for a `subject-token` from a step output.
 | `failed` | The ids of the rules that stopped the step, as a JSON array. |
 | `report` | The report in Markdown, as written to the job summary. |
 
-To print `report` in a later step, pass it in an environment variable and use `printf '%s\n' "$REPORT"`. `echo -e` would
-turn escapes in your IdP's values into characters the runner can read as workflow commands.
+To print `report` in a later step, pass it in an environment variable and use `printf '%s\n' "$REPORT"`. `echo -e`,
+`echo` in `sh`, and `printf "$REPORT"` turn escapes in your IdP's values into characters the runner can read as
+workflow commands.
 
 ## What it checks
 
@@ -146,12 +147,14 @@ The rules this Action adds, for the steps only it does:
 - **Secrets:** the Action masks `id-jag`, `idp-client-secret`, `subject-token` and a minted ID-JAG before it prints
   anything. The runner prints the step's inputs before the Action starts, though, so pass them from secrets or mask
   them in the step that produces them (see [Use it](#use-it)).
-- **The report** shows the ID-JAG's header and its claims' names. Of their values, it shows only those that name the
-  setup (`iss`, `aud`, `client_id`, `resource`, `scope`, `jti`, `iat`, `exp`, `nbf`, `tenant`), never `sub`, `email`,
-  an actor's `act.sub` or other values about the user, and takes them out of the rules' messages too (`src/run.ts`).
-  Values from your IdP are escaped, so they can't become links, images or HTML in the summary (`src/report.ts`), and
-  workflow commands are off while the log quotes them (`src/main.ts`). From a refused exchange, also one refused with
-  HTTP 200, it shows the `error` code, not the `error_description`, which can name the user (`src/exchange.ts`).
+- **The report** shows the names of the ID-JAG's header parameters and claims. Of their values, it shows only those
+  that describe the setup (in the header `alg`, `typ`, `cty`, `kid`, `crit`, `x5t`, `x5t#S256`, `x5u` and `jku`; of
+  the claims `iss`, `aud`, `client_id`, `resource`, `scope`, `jti`, `iat`, `exp`, `nbf`, `tenant`), never `sub`,
+  `email`, an actor's `act.sub` or other values about the user, and takes them out of the rules' messages too
+  (`src/run.ts`). Values from your IdP are escaped, so they can't become links, images or HTML in the summary
+  (`src/report.ts`), and workflow commands are off while the log quotes them (`src/main.ts`). From a refused exchange,
+  also one refused with HTTP 200, it shows the `error` code, not the `error_description`, which can name the user
+  (`src/exchange.ts`).
 
 The tests (`test/action.test.ts`) hold each of these: a redirect not followed, the size cap and the timeout, metadata
 naming another issuer left unused, the masks, the escaping, and the user's values absent from the log, the summary

@@ -1,12 +1,18 @@
 // The report: the job summary (Markdown) and the log lines. Both show every rule with its level, source and result,
-// and the ID-JAG's header. Of its claims, only the names are shown, plus the values that identify the setup rather
-// than a person (iss, aud, client_id...). sub, email and the ID-JAG itself are never shown.
+// and the names of the ID-JAG's header parameters and claims. Of their values, only those that identify the setup rather
+// than a person are shown (alg, kid, iss, aud, client_id...). sub, email and the ID-JAG itself are never shown.
 import { SUPPORTED_DRAFT } from "better-auth-id-jag";
 import { type RunResult, SHOWN_CLAIMS } from "./run.js";
 import { show } from "./show.js";
 
 const MARK = { pass: "✅", fail: "❌", warn: "⚠️", info: "ℹ️", skip: "⏭️" } as const;
 const WORD = { pass: "pass", fail: "FAIL", warn: "warn", info: "info", skip: "skip" } as const;
+
+/**
+ * The header parameters whose values the report may show: those RFC 7515 section 4.1 registers, without jwk and x5c,
+ * which hold whole keys and certificates. Any other could be about the user, so only its name is shown.
+ */
+const SHOWN_HEADER: readonly string[] = ["alg", "typ", "cty", "kid", "crit", "x5t", "x5t#S256", "x5u", "jku"];
 
 /**
  * Text for the summary, inside a table cell or not: one line, and every ASCII punctuation character backslash-escaped
@@ -31,7 +37,9 @@ export function markdown(result: RunResult): string {
   lines.push("", "| | Rule | Level | Source | Result |", "|---|---|---|---|---|");
   for (const r of result.results) lines.push(`| ${MARK[r.outcome]} | \`${r.id}\` | ${r.level} | ${text(r.cite)} | ${text(r.message)} |`);
   if (result.header) {
-    lines.push("", "### The ID-JAG", "", "Header:", "", "```json", headerJson(result.header), "```");
+    lines.push("", "### The ID-JAG", "", "Header:", "", "```json", headerJson(Object.fromEntries(Object.entries(result.header).filter(([name]) => SHOWN_HEADER.includes(name)))), "```");
+    const others = Object.keys(result.header).filter((name) => !SHOWN_HEADER.includes(name));
+    if (others.length > 0) lines.push("", `Other header parameters, whose values aren't shown: ${others.map(text).join(", ")}.`);
   }
   if (result.claims) {
     const names = Object.keys(result.claims);
