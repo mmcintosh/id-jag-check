@@ -1,6 +1,7 @@
 // The report: the job summary (Markdown) and the log lines. Both show every rule with its level, source and result,
 // and the names of the ID-JAG's header parameters and claims. Of their values, only those that identify the setup rather
-// than a person are shown (alg, kid, iss, aud, client_id...). sub, email and the ID-JAG itself are never shown.
+// than a person are shown (alg, kid, iss, aud, client_id...), as the IdP sent them. The values of other parameters and
+// claims (sub, email...) and the ID-JAG itself aren't.
 import { SUPPORTED_DRAFT } from "better-auth-id-jag";
 import { type RunResult, SHOWN_CLAIMS } from "./run.js";
 import { show } from "./show.js";
