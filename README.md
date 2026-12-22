@@ -99,8 +99,8 @@ The same goes for a `subject-token` from a step output.
    (`exchange.*`): the status and `Content-Type`, `issued_token_type`, `token_type`, `access_token`, `scope`,
    `expires_in`, `refresh_token`, `Cache-Control: no-store`, and each resource in the ID-JAG exactly as the Action
    sent it. The public tester's guide lists each with its level and source
-   ([docs/test-your-idp.md](https://github.com/mmcintosh/better-auth-id-jag/blob/v0.8.0/docs/test-your-idp.md#the-rules),
-   better-auth-id-jag 0.8.0).
+   ([docs/test-your-idp.md](https://github.com/mmcintosh/better-auth-id-jag/blob/v0.9.0/docs/test-your-idp.md#the-rules),
+   better-auth-id-jag 0.9.0).
 3. **The ID-JAG:** `checkIdJag`'s rules, from its structure and header to its signature (with your published keys)
    and every claim (`jwt.*`, `header.*`, `signature`, `claim.*`, `receiver.parse`). A header or claims nested more
    than 32 levels deep fail `jwt.structure` (RFC 7519 section 7.2) and aren't checked further.
