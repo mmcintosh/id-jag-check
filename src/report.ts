@@ -14,6 +14,13 @@ const WORD = { pass: "pass", fail: "FAIL", warn: "warn", info: "info", skip: "sk
  */
 const text = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");
 
+/**
+ * The header as JSON. On a line that also has a "[", each "#" is written as its JSON escape, the same value, so the
+ * report printed as it is (cat, printf '%s') holds no "##[command]", which the runner reads as a workflow command.
+ * Printed with its escapes read (echo -e, printf "$REPORT") it can: the README says how to print it.
+ */
+const headerJson = (header: unknown) => JSON.stringify(header, null, 2).split("\n").map((l) => (l.includes("[") ? l.replace(/#/g, "\\u0023") : l)).join("\n");
+
 export function markdown(result: RunResult): string {
   const count = (o: keyof typeof MARK) => result.results.filter((r) => r.outcome === o).length;
   const lines: string[] = [];
@@ -24,7 +31,7 @@ export function markdown(result: RunResult): string {
   lines.push("", "| | Rule | Level | Source | Result |", "|---|---|---|---|---|");
   for (const r of result.results) lines.push(`| ${MARK[r.outcome]} | \`${r.id}\` | ${r.level} | ${text(r.cite)} | ${text(r.message)} |`);
   if (result.header) {
-    lines.push("", "### The ID-JAG", "", "Header:", "", "```json", JSON.stringify(result.header, null, 2), "```");
+    lines.push("", "### The ID-JAG", "", "Header:", "", "```json", headerJson(result.header), "```");
   }
   if (result.claims) {
     const names = Object.keys(result.claims);
@@ -36,7 +43,7 @@ export function markdown(result: RunResult): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** One log line per rule. A line never starts with "::", so a value can't be read as a workflow command. */
+/** One log line per rule. The values it quotes are as they came: the caller turns workflow commands off around it. */
 export function logLines(result: RunResult): string[] {
   return result.results.map((r) => `${WORD[r.outcome].padEnd(4)} ${r.id} (${r.level}, ${r.cite}): ${r.message.replace(/[\r\n]+/g, " ")}`);
 }
