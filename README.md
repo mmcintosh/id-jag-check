@@ -154,12 +154,12 @@ The rules this Action adds, for the steps only it does:
   the claims `iss`, `aud`, `client_id`, `resource`, `scope`, `jti`, `iat`, `exp`, `nbf`, `tenant`). Each is shown as
   your IdP sent it, so a `kid` that is a user's email address appears in the report, but not when it has the wrong
   type, such as a `kid` that isn't a string. Other values, such as `sub`, `email` and an actor's `act.sub`, show as
-  `(not shown)`. So does a field of the token endpoint's answer that isn't in its usual form or has a user's value in
-  it. The rules decide on the real data, and their messages are written from a copy without these values
-  (`src/safe.ts`). Values from your IdP are escaped, so they can't become links, images or HTML in the summary
-  (`src/report.ts`), and workflow commands are off while the log quotes them (`src/main.ts`). From a refused exchange,
-  also one refused with HTTP 200, it shows the `error` code, not the `error_description`, which can name the user
-  (`src/exchange.ts`).
+  `(not shown)`. Of the token endpoint's answer, `scope` and `expires_in` are shown as sent, and the other fields only
+  when they have a standard or common value, such as `invalid_grant` or `Bearer`. The rules decide on the real data,
+  and their messages are written from a copy without these values (`src/safe.ts`). Values from your IdP are escaped,
+  so they can't become links, images or HTML in the summary (`src/report.ts`), and workflow commands are off while the
+  log quotes them (`src/main.ts`). From a refused exchange, also one refused with HTTP 200, it shows such an `error`
+  code, not the `error_description`, which can name the user (`src/exchange.ts`).
 
 The tests (`test/action.test.ts`, `test/safe.test.ts`) hold each of these: a redirect not followed, the size cap and
 the timeout, metadata naming another issuer left unused, the masks, the escaping, and the user's values absent from

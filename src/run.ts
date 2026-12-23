@@ -152,7 +152,7 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
 
   const secrets = [...("token" in input.idJag ? [input.idJag.token] : secretsSent(input.idJag.mint)), ...(minted === null ? [] : [minted])];
   const setup = [input.issuer, input.audience, input.resource, ...input.scopes, input.scopes.join(" "), ...(input.clientId === undefined ? [] : [input.clientId])];
-  const safe = safeCopies(secretFinder(secrets), setup, token);
+  const safe = safeCopies(secretFinder(secrets), setup);
   for (const { from, count, check } of again) {
     const written = await guardAsync(async () => check(safe));
     results.splice(from, count, ...explain(results.slice(from, from + count), written.ok ? written.value : []));

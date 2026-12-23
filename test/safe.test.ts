@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { logLines, markdown } from "../src/report.js";
 import { run } from "../src/run.js";
-import { safeCopies } from "../src/safe.js";
+import { explain, safeCopies } from "../src/safe.js";
 import { AUDIENCE, CLIENT_ID, fakeIdp, ISSUER, json, RESOURCE } from "./idp.js";
 
 // A character that form encoding changes every few places, so each encoding is only found by its own check.
@@ -71,10 +71,18 @@ describe("a value that isn't listed, or isn't of its type, is never shown", () =
     expect(r?.line("exchange.token_type")).toContain("it is (not shown).");
   });
 
+  it("a user name in the error code of a refusal, where there is no ID-JAG to know it from", async () => {
+    const idp = await fakeIdp();
+    idp.routes.set(`${ISSUER}/token`, () => new Response(JSON.stringify({ error: "jane.doe_not_assigned" }), { status: 400, headers: { "content-type": "application/json" } }));
+    const r = await check(idp, minting());
+    expect(r.shown).not.toContain("jane");
+    expect(r.line("exchange.status")).toContain("HTTP 400 with error (not shown)");
+  });
+
   it("the copy the messages are written from has no unlisted value, whether or not a rule quotes it today", async () => {
     const idp = await fakeIdp();
     const token = await idp.sign({ sub: "user-9f2c", email: MARK, other: "plain text" }, { other: "plain text" });
-    const copy = safeCopies(() => false, [], token).token(token).split(".").slice(0, 2).map((p) => Buffer.from(p, "base64url").toString()).join();
+    const copy = safeCopies(() => false, []).token(token).split(".").slice(0, 2).map((p) => Buffer.from(p, "base64url").toString()).join();
     expect(copy).not.toMatch(/user-9f2c|who@|plain text/);
     expect(copy).toContain(ISSUER);
   });
@@ -115,6 +123,8 @@ describe("a secret your IdP sends back is hidden", () => {
     ["URL-encoded", encodeURIComponent(SECRET), "s3cr"],
     ["form-encoded", new URLSearchParams([["", SECRET]]).toString().slice(1), "s3cr"],
     ["in base64", btoa(SECRET), btoa(SECRET).slice(0, 12)],
+    ["in base64 after one other byte", btoa(`:${SECRET}`), btoa(`:${SECRET}`).slice(4, 16)],
+    ["in base64 after two, with more behind it", btoa(`c:${SECRET}!!`), btoa(`c:${SECRET}!!`).slice(4, 16)],
     ["as the Basic credentials", `Basic ${basic}`, basic.slice(0, 12)],
     ["the subject token cut short by the IdP", `bad token ${SUBJECT.slice(0, 40)}...`, "subject.0123"],
     ["in a list", ["ok", SECRET], "s3cr"],
@@ -154,6 +164,47 @@ describe("a secret your IdP sends back is hidden", () => {
 });
 
 describe("what helps to fix a rule is still shown", () => {
+  it("a number where a string belongs is explained as that", async () => {
+    const idp = await fakeIdp();
+    const r = await check(idp, { token: await idp.sign({ client_id: 12345, resource: 12345, jti: 12345, scope: 12345, iss: 12345 }, { kid: 12345 }) });
+    expect(r.shown).not.toMatch(/12345|7777/);
+    expect(r.shown).not.toContain(NOTHING_SAID);
+    expect(r.line("claim.client_id")).toContain("client_id is REQUIRED");
+    expect(r.line("claim.resource")).toContain("resource must be a string");
+    expect(r.line("claim.scope")).toContain("scope must be one string");
+    expect(r.line("claim.iss")).toContain("it is (not shown).");
+    idp.routes.set(`${ISSUER}/token`, () => new Response(JSON.stringify({ error: 5 }), { status: 400, headers: { "content-type": "application/json" } }));
+    expect((await check(idp, minting())).line("exchange.status")).toContain("without an OAuth error response");
+  });
+
+  it("an ID-JAG with many short values, and one too long to read", async () => {
+    const idp = await fakeIdp();
+    const groups = Array.from({ length: 1000 }, (_, i) => `g${i}`);
+    const many = Object.fromEntries(Array.from({ length: 700 }, (_, i) => [`c${i}`, i % 2 ? "a" : i % 9]));
+    for (const claims of [{ groups }, many]) {
+      const [, r] = await both(idp, await idp.sign(claims));
+      expect(r?.passed).toBe(true);
+      expect(r?.shown).not.toContain(NOTHING_SAID);
+    }
+    const [, long] = await both(idp, await idp.sign({ groups: groups.concat(groups, groups) }));
+    expect(long?.failed).toContain("jwt.structure");
+    expect(long?.line("exchange.expires_in")).toContain("not compared");
+    expect(long?.shown).not.toContain(NOTHING_SAID);
+  });
+
+  it("the values the rules ask for, whatever the user's claims say and whatever stands next to them", async () => {
+    const idp = await fakeIdp();
+    const token = await idp.sign({ provider: "oauth", kind: "application", x: "n_a" });
+    idp.routes.set(`${ISSUER}/token`, () => new Response(JSON.stringify({ access_token: token, token_type: "N_A", issued_token_type: URN, expires_in: 300, scope: "read" }), { headers: { "content-type": "application/json; profile=\"x\"", "cache-control": 'no-cache="set-cookie", no-store' } }));
+    const r = await check(idp, minting());
+    expect(r.passed).toBe(true);
+    expect(r.shown).not.toContain(NOTHING_SAID);
+    idp.routes.set(`${ISSUER}/token`, () => new Response(JSON.stringify({ access_token: token }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, max-age=0" } }));
+    const wrong = await check(idp, minting());
+    expect(wrong.line("exchange.status")).toContain('Content-Type is "text/html; charset=utf-8"');
+    expect(wrong.line("exchange.no_store")).toContain('it has "private, max-age=0"');
+  });
+
   it("a good ID-JAG: every rule has its details", async () => {
     const idp = await fakeIdp();
     for (const r of await both(idp, await idp.sign({ act: { sub: "agent", iss: ISSUER }, sub_id: { format: "email", email: "who@example.org" }, auth_time: base.now, acr: "1", amr: ["pwd"], roles: ["read"] }))) {
@@ -178,6 +229,15 @@ describe("what helps to fix a rule is still shown", () => {
     expect(minted?.line("exchange.scope")).toContain(`"read write" isn't the ID-JAG's scope "read"`);
     idp.routes.set(`${ISSUER}/token`, () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } }));
     expect((await check(idp, minting())).line("exchange.status")).toContain('HTTP 400 with error "invalid_grant"');
+  });
+
+  it("a message that explains something else than the real one isn't used", () => {
+    const rule = (message: string) => ({ id: "x", level: "MUST" as const, cite: "c", outcome: "fail" as const, message });
+    const written = (real: string, copy: string) => explain([rule(real)], [rule(copy)])[0]?.message;
+    expect(written('x must be a; it is "who".', 'x must be a; it is "~".')).toBe("x must be a; it is (not shown).");
+    expect(written("x is REQUIRED.", 'x must be a; it is "~".')).toBe(NOTHING_SAID);
+    expect(written('x must be a; it is "who".', "x is REQUIRED.")).toBe(NOTHING_SAID);
+    expect(explain([rule("x is REQUIRED.")], [])[0]?.message).toBe(NOTHING_SAID);
   });
 
   it("the header and claims of the wrong type are named", async () => {
