@@ -132,6 +132,16 @@ describe("privacy: what the log and the summary never show", () => {
     expect(again.log[1]).not.toBe(r.log[1]);
   });
 
+  it("a header parameter that could be about the user is named, and its value is never shown", async () => {
+    const idp = await fakeIdp();
+    const r = await runAction({ ...BASE, "id-jag": await idp.sign({}, { sub: "sub-value-9f2c", email: "who@example.org", jwk: { kty: "EC", x: "key-value-77" }, cty: "JWT" } as never) }, idp);
+    const everything = [...r.log.slice(1), r.summary, ...Object.values(r.outputs)].join("\n");
+    for (const value of ["sub-value-9f2c", "who@example.org", "key-value-77"]) expect(everything.replace(/\\/g, "")).not.toContain(value);
+    expect(r.summary).toContain("Other header parameters, whose values aren't shown: sub, email, jwk.");
+    const shown = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(r.summary)?.[1] as string);
+    expect(Object.keys(shown).sort()).toEqual(["alg", "cty", "kid", "typ"]);
+  });
+
   it("the report's header can't hold ##[ either, and stays the same JSON", async () => {
     const idp = await fakeIdp();
     const r = await runAction({ ...BASE, "id-jag": await idp.sign({ iss: "##[group]x" }, { kid: "##[group]x" }) }, idp);
