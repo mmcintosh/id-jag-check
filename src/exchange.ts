@@ -1,7 +1,7 @@
 // Minting the ID-JAG to check: the token exchange of draft -06 section 4.3, sent to your IdP's token endpoint. Its
 // answer is checked with better-auth-id-jag's checkExchange (section 4.3.4), the rules the public tester uses for it.
 // Only used when the workflow doesn't pass an ID-JAG in.
-import { checkExchange, type ExchangeReport, ID_JAG_TOKEN_TYPE, ID_TOKEN_TOKEN_TYPE, REFRESH_TOKEN_TOKEN_TYPE, type RuleResult, SAML2_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT } from "better-auth-id-jag";
+import { checkExchange, type ExchangeCheckInput, ID_JAG_TOKEN_TYPE, ID_TOKEN_TOKEN_TYPE, REFRESH_TOKEN_TOKEN_TYPE, type RuleResult, SAML2_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT } from "better-auth-id-jag";
 import { type FetchLike, parseJson, request } from "./http.js";
 import { show } from "./show.js";
 
@@ -29,8 +29,17 @@ const D = (section: string) => `draft -06 section ${section}`;
 /** application/x-www-form-urlencoded, as RFC 6749 section 2.3.1 asks for both halves of HTTP Basic credentials. */
 const formEncode = (s: string) => new URLSearchParams([["", s]]).toString().slice(1);
 
-/** Asks your IdP for an ID-JAG. `token` is null when there's none to check; `results` says why. Never throws. */
-export async function mint(fetchImpl: FetchLike, input: MintInput): Promise<{ token: string | null; results: RuleResult[] }> {
+/** The user name and password of HTTP Basic, as sent. */
+const basic = (input: Pick<MintInput, "clientId" | "clientSecret">) => btoa(`${formEncode(input.clientId)}:${formEncode(input.clientSecret)}`);
+
+/** The secrets a mint sends to your IdP, in each form it sends them. */
+export const secretsSent = (input: Omit<MintInput, "tokenEndpoint">): string[] => [input.clientSecret, input.subjectToken, ...(input.clientAuth === "client_secret_basic" ? [basic(input)] : [])];
+
+/**
+ * Asks your IdP for an ID-JAG. `token` is null when there's none to check; `results` says why, and `answer` is what
+ * they were checked on, when the checker could. Never throws.
+ */
+export async function mint(fetchImpl: FetchLike, input: MintInput): Promise<{ token: string | null; results: RuleResult[]; answer: ExchangeCheckInput | null }> {
   const results: RuleResult[] = [];
   const add = (id: string, level: RuleResult["level"], cite: string, outcome: RuleResult["outcome"], message: string) => results.push({ id, level, cite, outcome, message });
 
@@ -44,7 +53,7 @@ export async function mint(fetchImpl: FetchLike, input: MintInput): Promise<{ to
     subject_token_type: SUBJECT_TOKEN_TYPES[input.subjectTokenType],
   });
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
-  if (input.clientAuth === "client_secret_basic") headers.authorization = `Basic ${btoa(`${formEncode(input.clientId)}:${formEncode(input.clientSecret)}`)}`;
+  if (input.clientAuth === "client_secret_basic") headers.authorization = `Basic ${basic(input)}`;
   else {
     form.set("client_id", input.clientId);
     form.set("client_secret", input.clientSecret);
@@ -53,31 +62,35 @@ export async function mint(fetchImpl: FetchLike, input: MintInput): Promise<{ to
   const answer = await request(fetchImpl, input.tokenEndpoint, { method: "POST", headers, body: form.toString() });
   if (!answer.ok) {
     add("exchange.status", "MUST", `${D("4.3.4")}; RFC 8693 section 2.2.1`, "fail", `Your token endpoint ${answer.why}.`);
-    return { token: null, results };
+    return { token: null, results, answer: null };
   }
   // A body that isn't JSON, or is nested too deeply to check, is given to the checker as not JSON.
   const parsed = parseJson(answer.body);
-  let report: ExchangeReport;
+  const received: ExchangeCheckInput = {
+    status: answer.status,
+    contentType: answer.headers.get("content-type"),
+    cacheControl: answer.headers.get("cache-control"),
+    body: parsed.ok ? parsed.json : undefined,
+    requestedScope: input.scopes.join(" "),
+    requestedResources: [input.resource],
+  };
   try {
-    report = checkExchange({
-      status: answer.status,
-      contentType: answer.headers.get("content-type"),
-      cacheControl: answer.headers.get("cache-control"),
-      body: parsed.ok ? parsed.json : undefined,
-      requestedScope: input.scopes.join(" "),
-      requestedResources: [input.resource],
-    });
+    return { ...checkAnswer(received), answer: received };
   } catch {
     // The checker isn't known to throw on any input; if it ever does, that is a failed rule, and the rest of the
     // report is kept.
     add("exchange.check", "MUST", D("4.3.4"), "fail", "Your token endpoint's answer has a value the checks couldn't read, so they stopped.");
-    return { token: null, results };
+    return { token: null, results, answer: null };
   }
+}
+
+/** The rules for the token endpoint's answer. */
+export function checkAnswer(answer: ExchangeCheckInput): { token: string | null; results: RuleResult[] } {
+  const report = checkExchange(answer);
   // A refusal shows the error code only: an error_description can name the user, and this report goes into the job's
   // log. checkExchange's message for it quotes the description, so it is replaced.
   const error = report.error;
-  results.push(...report.results.map((r) => (r.id === "exchange.status" && error ? { ...r, message: refused(answer.status, error.code) } : r)));
-  return { token: report.idJag, results };
+  return { token: report.idJag, results: report.results.map((r) => (r.id === "exchange.status" && error ? { ...r, message: refused(answer.status, error.code) } : r)) };
 }
 
 function refused(status: number, code: string): string {

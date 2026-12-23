@@ -36,7 +36,9 @@ jobs:
           else
             text=$(gh api "repos/$REPO/commits/$AFTER" --jq "$jq_commit")
           fi
+          # The matching lines are the author's text: workflow commands are off while they are printed.
+          quote() { local t; t=$(cat /proc/sys/kernel/random/uuid); printf '::stop-commands::%s\n%s\n::%s::\n' "$t" "$1" "$t"; }
           bad=0
-          if hits=$(printf '%s\n' "$text" | grep -inE "$text_pattern"); then echo "::error::Commit text not accepted:"; printf '%s\n' "$hits"; bad=1; fi
-          if hits=$(printf '%s\n' "$text" | grep -iE '^(author|committer): ' | grep -iE "$people_pattern"); then echo "::error::Commit author or committer not accepted:"; printf '%s\n' "$hits"; bad=1; fi
+          if hits=$(printf '%s\n' "$text" | grep -inE "$text_pattern"); then echo "::error::Commit text not accepted:"; quote "$hits"; bad=1; fi
+          if hits=$(printf '%s\n' "$text" | grep -iE '^(author|committer): ' | grep -iE "$people_pattern"); then echo "::error::Commit author or committer not accepted:"; quote "$hits"; bad=1; fi
           [ "$bad" = 0 ] && echo "OK." || exit 1

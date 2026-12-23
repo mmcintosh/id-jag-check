@@ -3,9 +3,11 @@
 // minting) and checkIdJag, so this Action and the public tester hold an IdP to the same rules; the few rules here are
 // about fetching and minting, which only the Action does.
 import { checkIdJag, checkIssuerMetadata, type IdJagReport, type RuleResult } from "better-auth-id-jag";
-import { type MintInput, mint } from "./exchange.js";
+import { checkAnswer, type MintInput, mint, secretsSent } from "./exchange.js";
 import { checkHttpsUrl, type FetchLike, getJson, oauthMetadataUrl, openIdConfigurationUrl } from "./http.js";
-import { show, tooDeep } from "./show.js";
+import { explain, type Safe, type Shown, safeCopies } from "./safe.js";
+import { secretFinder } from "./secrets.js";
+import { tooDeep } from "./show.js";
 
 /**
  * What stops the step. must: a failed MUST of the draft or an RFC, or a rule that stops a receiver's registration
@@ -34,9 +36,9 @@ export interface RunInput {
 
 export interface RunResult {
   results: RuleResult[];
-  /** The ID-JAG's header and claims, when there was one to decode. */
-  header: IdJagReport["header"];
-  claims: IdJagReport["claims"];
+  /** What the report may show of the ID-JAG's header and claims, when there was one to decode. */
+  header: Shown | null;
+  claims: Shown | null;
   /** The ids of the rules that stop the step, as failOn says. */
   failed: string[];
   passed: boolean;
@@ -48,6 +50,12 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunResult> {
   const results: RuleResult[] = [];
+  // How to write some of the results' messages again from the safe copies, once every secret and the ID-JAG are known.
+  const again: { from: number; count: number; check: (safe: Safe) => RuleResult[] | Promise<RuleResult[]> }[] = [];
+  const checkedBy = (checked: RuleResult[], check: (safe: Safe) => RuleResult[] | Promise<RuleResult[]>) => {
+    again.push({ from: results.length, count: checked.length, check });
+    results.push(...checked);
+  };
   const issuerUrl = checkHttpsUrl(input.issuer);
   if (!issuerUrl.ok) throw new InputError(`issuer ${issuerUrl.why}.`);
   // RFC 8414 section 2: an issuer identifier has no query or fragment.
@@ -75,9 +83,10 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
     const jwksUri = typeof metadata.jwks_uri === "string" ? metadata.jwks_uri : null;
     const keys = !usable ? null : jwksUri ? await getJson(fetchImpl, jwksUri) : ({ ok: false, why: "has no jwks_uri to fetch" } as const);
     if (keys?.ok) jwks = keys.json;
-    const checked = guard(() => checkIssuerMetadata({ issuer: input.issuer, source, metadata: metadata as Record<string, unknown>, jwks }));
+    const found = { issuer: input.issuer, source, metadata: meta.json, jwks };
+    const checked = guard(() => checkIssuerMetadata(found));
     if (checked.ok) {
-      results.push(...checked.value.results);
+      checkedBy(checked.value.results, (safe) => checkIssuerMetadata({ ...found, metadata: safe.metadata(found.metadata), jwks: safe.jwks(found.jwks) }).results);
       blocking = checked.value.blocking;
     } else results.push({ id: "metadata.check", level: "MUST", cite: "RFC 8414 section 3.2", outcome: "fail", message: "Your metadata or JWKS has a value the checks couldn't read, so they stopped." });
     if (keys === null) results.push({ ...JWKS_FETCH, outcome: "skip", message: "Not fetched: metadata whose issuer doesn't match MUST NOT be used (RFC 8414 section 3.3), so neither is its jwks_uri." });
@@ -97,7 +106,9 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
     const endpoint = input.idJag.mint.tokenEndpoint ?? fromMetadata;
     if (endpoint) {
       const exchange = await mint(fetchImpl, { ...input.idJag.mint, tokenEndpoint: endpoint });
-      results.push(...exchange.results);
+      const { answer } = exchange;
+      if (answer) checkedBy(exchange.results, (safe) => checkAnswer(safe.answer(answer)).results);
+      else results.push(...exchange.results);
       token = exchange.token;
       minted = exchange.token;
     } else {
@@ -112,7 +123,7 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
   if (token !== null && tooDeepToken(token)) {
     results.push({ id: "jwt.structure", level: "MUST", cite: "RFC 7519 section 7.2", outcome: "fail", message: "The header or the claims are nested too deeply to check." });
   } else if (token !== null) {
-    const checked = await guardAsync(() => checkIdJag(token, {
+    const expected = {
       issuer: input.issuer,
       audience: input.audience,
       resource: input.resource,
@@ -120,13 +131,17 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
       clientId: input.clientId,
       jwks: isObject(jwks) && Array.isArray(jwks.keys) ? (jwks as unknown as Parameters<typeof checkIdJag>[1]["jwks"]) : null,
       now: input.now,
-    }));
+    };
+    const jag = token;
+    const checked = await guardAsync(() => checkIdJag(jag, expected));
     // The checker isn't known to throw on any input; if it ever does, that is a failed rule, and the rest of the
     // report is kept.
     const report: IdJagReport = checked.ok ? checked.value : { header: null, claims: null, results: [{ id: "jwt.check", level: "MUST", cite: "draft -06 section 4.4.1", outcome: "fail", message: "The ID-JAG or your JWKS has a value the checks couldn't read, so they stopped." }] };
     // receiver.parse is whether better-auth-id-jag's own receiver accepts the ID-JAG: that receiver's policy. Every
     // MUST it enforces has its own rule above, so here it's POLICY, and fail-on: must doesn't stop on it alone.
-    results.push(...report.results.map((r) => ({ ...r, level: r.id === "receiver.parse" ? ("POLICY" as const) : r.level, message: hideUserValues(r.message, report.claims) })));
+    const levelled = (rs: RuleResult[]) => rs.map((r) => ({ ...r, level: r.id === "receiver.parse" ? ("POLICY" as const) : r.level }));
+    if (checked.ok) checkedBy(levelled(report.results), async (safe) => levelled((await checkIdJag(safe.token(jag), expected)).results));
+    else results.push(...report.results);
     header = report.header;
     claims = report.claims;
   }
@@ -134,26 +149,15 @@ export async function run(input: RunInput, fetchImpl: FetchLike): Promise<RunRes
   const stops = (r: RuleResult) =>
     input.failOn === "warn" ? r.outcome === "fail" || r.outcome === "warn" : r.outcome === "fail" && (r.level === "MUST" || blocking.includes(r.id) || (input.failOn === "policy" && r.level === "POLICY"));
   const failed = results.filter(stops).map((r) => r.id);
-  return { results, header, claims, failed, passed: failed.length === 0 && token !== null, minted };
-}
 
-/** The claims whose values the report may show: they say which IdP, receiver and client this is, not who the user is. */
-export const SHOWN_CLAIMS = ["iss", "aud", "client_id", "resource", "scope", "jti", "iat", "exp", "nbf", "tenant"] as const;
-
-/**
- * A checker message with every value about the user taken out: each string inside a claim not in SHOWN_CLAIMS (sub,
- * email, act.sub...), in the form the checker's messages quote it.
- */
-function hideUserValues(message: string, claims: IdJagReport["claims"]): string {
-  if (!claims) return message;
-  const values: string[] = [];
-  const collect = (v: unknown, depth: number) => {
-    if (typeof v === "string") values.push(show(v));
-    else if (depth < 8 && typeof v === "object" && v !== null) for (const x of Object.values(v)) collect(x, depth + 1);
-  };
-  for (const [name, value] of Object.entries(claims)) if (!(SHOWN_CLAIMS as readonly string[]).includes(name)) collect(value, 0);
-  // Longest first, so a value that contains another is taken out whole.
-  return values.sort((a, b) => b.length - a.length).reduce((m, v) => m.split(v).join("(not shown)"), message);
+  const secrets = [...("token" in input.idJag ? [input.idJag.token] : secretsSent(input.idJag.mint)), ...(minted === null ? [] : [minted])];
+  const setup = [input.issuer, input.audience, input.resource, ...input.scopes, input.scopes.join(" "), ...(input.clientId === undefined ? [] : [input.clientId])];
+  const safe = safeCopies(secretFinder(secrets), setup);
+  for (const { from, count, check } of again) {
+    const written = await guardAsync(async () => check(safe));
+    results.splice(from, count, ...explain(results.slice(from, from + count), written.ok ? written.value : []));
+  }
+  return { results, header: header && safe.header(header), claims: claims && safe.claims(claims), failed, passed: failed.length === 0 && token !== null, minted };
 }
 
 type Guarded<T> = { ok: true; value: T } | { ok: false };

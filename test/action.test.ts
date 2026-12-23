@@ -110,7 +110,7 @@ describe("privacy: what the log and the summary never show", () => {
     const r = await runAction({ ...BASE, "id-jag": await idp.sign({ iss: "x|y\n::warning::<b>z</b>" }) }, idp);
     expect(r.summary).not.toContain("<b>");
     expect(r.summary).not.toMatch(/\n::warning::/);
-    expect(r.log.every((l) => !l.startsWith("::") || /^::(add-mask|error)::/.test(l))).toBe(true);
+    expect(r.log.every((l) => !l.startsWith("::") || /^::(add-mask|error|stop-commands|[0-9a-f-]{36})::/.test(l))).toBe(true);
   });
 
   it("a value in a claim can't become a link, an image or code in the summary", async () => {
@@ -118,6 +118,35 @@ describe("privacy: what the log and the summary never show", () => {
     const r = await runAction({ ...BASE, "id-jag": await idp.sign({ iss: "[click](https://evil.example.net) ![x](https://evil.example.net/p.png) `c`", "[n](https://evil.example.net)": 1 }) }, idp);
     for (const raw of ["[click](", "![x](", "`c`", "[n]("]) expect(r.summary).not.toContain(raw);
     expect(r.summary).toContain("\\[click\\]\\(https\\:");
+  });
+
+  it("workflow commands are off while the rules are logged, and on again for the final error", async () => {
+    const idp = await fakeIdp();
+    const token = await idp.sign({ iss: "##[group]x" });
+    const [r, again] = [await runAction({ ...BASE, "id-jag": token }, idp), await runAction({ ...BASE, "id-jag": token }, idp)];
+    const resume = /^::stop-commands::([0-9a-f-]{36})$/.exec(r.log[1] as string)?.[1] as string;
+    const end = r.log.indexOf(`::${resume}::`);
+    expect(r.log.slice(2, end).some((l) => l.includes('it is "##[group]x"'))).toBe(true);
+    expect(r.log.slice(2, end).every((l) => !l.includes(resume))).toBe(true);
+    expect(r.log.slice(end + 1)).toEqual([expect.stringMatching(/^::error::ID-JAG check failed: /)]);
+    expect(again.log[1]).not.toBe(r.log[1]);
+  });
+
+  it("a header parameter that could be about the user is named, and its value is never shown", async () => {
+    const idp = await fakeIdp();
+    const r = await runAction({ ...BASE, "id-jag": await idp.sign({}, { sub: "sub-value-9f2c", email: "who@example.org", jwk: { kty: "EC", x: "key-value-77" }, cty: "JWT" } as never) }, idp);
+    const everything = [...r.log.slice(1), r.summary, ...Object.values(r.outputs)].join("\n");
+    for (const value of ["sub-value-9f2c", "who@example.org", "key-value-77"]) expect(everything.replace(/\\/g, "")).not.toContain(value);
+    expect(r.summary).toContain("Other header parameters, whose values aren't shown: sub, email, jwk.");
+    const shown = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(r.summary)?.[1] as string);
+    expect(Object.keys(shown).sort()).toEqual(["alg", "cty", "kid", "typ"]);
+  });
+
+  it("the report's header can't hold ##[ either, and stays the same JSON", async () => {
+    const idp = await fakeIdp();
+    const r = await runAction({ ...BASE, "id-jag": await idp.sign({ iss: "##[group]x" }, { kid: "##[group]x" }) }, idp);
+    expect(r.outputs.report).not.toContain("##[");
+    expect(JSON.parse(/```json\n([\s\S]*?)\n```/.exec(r.summary)?.[1] as string).kid).toBe("##[group]x");
   });
 
   it("an actor's identity (act.sub) is never shown, though claim.act is reported", async () => {
